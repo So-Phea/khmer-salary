@@ -1,0 +1,87 @@
+name: Cloud Build - iOS IPA & Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build iOS IPA (macOS Cloud)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Flutter & Xcode Environment
+        run: |
+          flutter --version
+          xcodebuild -version
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Build iOS App (Release, Unsigned)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Runner.app into Valid IPA
+        run: |
+          rm -rf Payload Khmer_Salary_iOS.ipa
+          mkdir -p Payload
+          cp -a build/ios/iphoneos/Runner.app Payload/
+          zip -r -y -9 Khmer_Salary_iOS.ipa Payload
+          rm -rf Payload
+          ls -lh Khmer_Salary_iOS.ipa
+          unzip -l Khmer_Salary_iOS.ipa | head -n 20
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Khmer_Salary_iOS_IPA
+          path: Khmer_Salary_iOS.ipa
+          retention-days: 30
+
+  build-android:
+    name: Build Android APK (Linux Cloud)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Build Android Release APK
+        run: flutter build apk --release
+
+      - name: Rename APK
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk Khmer_Salary_Android.apk
+          ls -lh Khmer_Salary_Android.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Khmer_Salary_Android_APK
+          path: Khmer_Salary_Android.apk
+          retention-days: 30

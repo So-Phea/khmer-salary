@@ -1,88 +1,51 @@
-import 'package:flutter/material.dart';
+enum TaskPriority {
+  low('ទាប (Low)'),
+  medium('មធ្យម (Medium)'),
+  high('ខ្ពស់ (High)'),
+  urgent('បន្ទាន់ (Urgent)');
 
-enum TaskPriority { low, medium, high }
-
-enum TaskCategory {
-  work,
-  study,
-  family,
-  personal,
-  health,
+  final String labelKm;
+  const TaskPriority(this.labelKm);
 }
 
-extension TaskCategoryExtension on TaskCategory {
-  String get displayName {
-    switch (this) {
-      case TaskCategory.work:
-        return 'ការងារ (Work)';
-      case TaskCategory.study:
-        return 'ការសិក្សា (Study)';
-      case TaskCategory.family:
-        return 'គ្រួសារ (Family)';
-      case TaskCategory.personal:
-        return 'ផ្ទាល់ខ្លួន (Personal)';
-      case TaskCategory.health:
-        return 'សុខភាព (Health)';
-    }
-  }
+enum TaskCategory {
+  work('ការងារ (Work)'),
+  personal('ផ្ទាល់ខ្លួន (Personal)'),
+  study('ការសិក្សា (Study)'),
+  health('សុខភាព (Health)'),
+  family('គ្រួសារ (Family)');
 
-  IconData get icon {
-    switch (this) {
-      case TaskCategory.work:
-        return Icons.business_center_rounded;
-      case TaskCategory.study:
-        return Icons.menu_book_rounded;
-      case TaskCategory.family:
-        return Icons.family_restroom_rounded;
-      case TaskCategory.personal:
-        return Icons.person_rounded;
-      case TaskCategory.health:
-        return Icons.favorite_rounded;
-    }
-  }
+  final String labelKm;
+  const TaskCategory(this.labelKm);
+}
 
-  Color get color {
-    switch (this) {
-      case TaskCategory.work:
-        return const Color(0xFF2563EB); // Royal Blue
-      case TaskCategory.study:
-        return const Color(0xFF7C3AED); // Purple
-      case TaskCategory.family:
-        return const Color(0xFF059669); // Emerald
-      case TaskCategory.personal:
-        return const Color(0xFFD97706); // Amber
-      case TaskCategory.health:
-        return const Color(0xFFE11D48); // Rose
-    }
-  }
+enum TaskFilter {
+  all,
+  today,
+  pending,
+  completed,
 }
 
 class Task {
   final String id;
-  String title;
-  String description;
-  TaskCategory category;
-  TaskPriority priority;
-  DateTime dueDate;
-  bool isCompleted;
-  final DateTime createdAt;
+  final String title;
+  final String description;
+  final DateTime dueDate;
+  final String? dueTime;
+  final TaskPriority priority;
+  final TaskCategory category;
+  final bool isCompleted;
 
-  Task({
+  const Task({
     required this.id,
     required this.title,
     this.description = '',
-    required this.category,
-    required this.priority,
     required this.dueDate,
+    this.dueTime,
+    this.priority = TaskPriority.medium,
+    this.category = TaskCategory.work,
     this.isCompleted = false,
-    DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
-
-  bool get isOverdue {
-    if (isCompleted) return false;
-    final now = DateTime.now();
-    return dueDate.isBefore(now);
-  }
+  });
 
   bool get isDueToday {
     final now = DateTime.now();
@@ -91,57 +54,64 @@ class Task {
         dueDate.day == now.day;
   }
 
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'title': title,
-      'description': description,
-      'category': category.name,
-      'priority': priority.name,
-      'dueDate': dueDate.toIso8601String(),
-      'isCompleted': isCompleted,
-      'createdAt': createdAt.toIso8601String(),
-    };
-  }
-
-  factory Task.fromJson(Map<String, dynamic> json) {
-    return Task(
-      id: json['id'] as String,
-      title: json['title'] as String,
-      description: (json['description'] as String?) ?? '',
-      category: TaskCategory.values.firstWhere(
-        (c) => c.name == json['category'],
-        orElse: () => TaskCategory.work,
-      ),
-      priority: TaskPriority.values.firstWhere(
-        (p) => p.name == json['priority'],
-        orElse: () => TaskPriority.medium,
-      ),
-      dueDate: DateTime.parse(json['dueDate'] as String),
-      isCompleted: (json['isCompleted'] as bool?) ?? false,
-      createdAt: json['createdAt'] != null
-          ? DateTime.parse(json['createdAt'] as String)
-          : DateTime.now(),
-    );
+  bool get isOverdue {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final taskDay = DateTime(dueDate.year, dueDate.month, dueDate.day);
+    return !isCompleted && taskDay.isBefore(today);
   }
 
   Task copyWith({
+    String? id,
     String? title,
     String? description,
-    TaskCategory? category,
-    TaskPriority? priority,
     DateTime? dueDate,
+    String? dueTime,
+    TaskPriority? priority,
+    TaskCategory? category,
     bool? isCompleted,
   }) {
     return Task(
-      id: id,
+      id: id ?? this.id,
       title: title ?? this.title,
       description: description ?? this.description,
-      category: category ?? this.category,
-      priority: priority ?? this.priority,
       dueDate: dueDate ?? this.dueDate,
+      dueTime: dueTime ?? this.dueTime,
+      priority: priority ?? this.priority,
+      category: category ?? this.category,
       isCompleted: isCompleted ?? this.isCompleted,
-      createdAt: createdAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'description': description,
+        'dueDate': dueDate.toIso8601String(),
+        'dueTime': dueTime,
+        'priority': priority.name,
+        'category': category.name,
+        'isCompleted': isCompleted,
+      };
+
+  factory Task.fromJson(Map<String, dynamic> json) {
+    final pName = json['priority']?.toString() ?? 'medium';
+    final cName = json['category']?.toString() ?? 'work';
+    return Task(
+      id: json['id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      title: json['title']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      dueDate: DateTime.tryParse(json['dueDate']?.toString() ?? '') ?? DateTime.now(),
+      dueTime: json['dueTime']?.toString(),
+      priority: TaskPriority.values.firstWhere(
+        (e) => e.name == pName,
+        orElse: () => TaskPriority.medium,
+      ),
+      category: TaskCategory.values.firstWhere(
+        (e) => e.name == cName,
+        orElse: () => TaskCategory.work,
+      ),
+      isCompleted: json['isCompleted'] as bool? ?? false,
     );
   }
 }

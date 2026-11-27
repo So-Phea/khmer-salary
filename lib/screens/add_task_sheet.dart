@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../models/task_model.dart';
 
 class AddTaskSheet extends StatefulWidget {
-  final Task? taskToEdit;
-  final Function(Task) onSave;
+  final Task? existingTask;
+  final DateTime? initialDate;
+  final ValueChanged<Task> onSave;
 
-  const AddTaskSheet({super.key, this.taskToEdit, required this.onSave});
+  const AddTaskSheet({
+    super.key,
+    this.existingTask,
+    this.initialDate,
+    required this.onSave,
+  });
 
   @override
   State<AddTaskSheet> createState() => _AddTaskSheetState();
@@ -15,23 +20,28 @@ class AddTaskSheet extends StatefulWidget {
 class _AddTaskSheetState extends State<AddTaskSheet> {
   late TextEditingController _titleController;
   late TextEditingController _descController;
-  late TaskCategory _selectedCategory;
-  late TaskPriority _selectedPriority;
   late DateTime _selectedDate;
-  late TimeOfDay _selectedTime;
+  TimeOfDay? _selectedTime;
+  late TaskPriority _selectedPriority;
+  late TaskCategory _selectedCategory;
 
   @override
   void initState() {
     super.initState();
-    final task = widget.taskToEdit;
-    _titleController = TextEditingController(text: task?.title ?? '');
-    _descController = TextEditingController(text: task?.description ?? '');
-    _selectedCategory = task?.category ?? TaskCategory.work;
-    _selectedPriority = task?.priority ?? TaskPriority.medium;
-
-    final initialDate = task?.dueDate ?? DateTime.now().add(const Duration(hours: 2));
-    _selectedDate = initialDate;
-    _selectedTime = TimeOfDay.fromDateTime(initialDate);
+    final t = widget.existingTask;
+    _titleController = TextEditingController(text: t?.title ?? '');
+    _descController = TextEditingController(text: t?.description ?? '');
+    _selectedDate = t?.dueDate ?? widget.initialDate ?? DateTime.now();
+    _selectedPriority = t?.priority ?? TaskPriority.medium;
+    _selectedCategory = t?.category ?? TaskCategory.work;
+    if (t?.dueTime != null && t!.dueTime!.contains(':')) {
+      final parts = t.dueTime!.split(':');
+      final h = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      if (h != null && m != null) {
+        _selectedTime = TimeOfDay(hour: h, minute: m);
+      }
+    }
   }
 
   @override
@@ -45,8 +55,8 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
     final picked = await showDatePicker(
       context: context,
       initialDate: _selectedDate,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now().add(const Duration(days: 365 * 2)),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2032),
     );
     if (picked != null) {
       setState(() => _selectedDate = picked);
@@ -56,7 +66,7 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
   Future<void> _pickTime() async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: _selectedTime,
+      initialTime: _selectedTime ?? const TimeOfDay(hour: 9, minute: 0),
     );
     if (picked != null) {
       setState(() => _selectedTime = picked);
@@ -69,252 +79,168 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('សូមបញ្ចូលចំណងជើងការងារ (Please enter a task title)'),
-          backgroundColor: Colors.redAccent,
         ),
       );
       return;
     }
 
-    final combinedDateTime = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _selectedTime.hour,
-      _selectedTime.minute,
-    );
+    final timeStr = _selectedTime != null
+        ? '${_selectedTime!.hour.toString().padLeft(2, '0')}:${_selectedTime!.minute.toString().padLeft(2, '0')}'
+        : null;
 
-    final newTask = Task(
-      id: widget.taskToEdit?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
+    final task = Task(
+      id: widget.existingTask?.id ??
+          'task_${DateTime.now().millisecondsSinceEpoch}',
       title: title,
       description: _descController.text.trim(),
-      category: _selectedCategory,
+      dueDate: _selectedDate,
+      dueTime: timeStr,
       priority: _selectedPriority,
-      dueDate: combinedDateTime,
-      isCompleted: widget.taskToEdit?.isCompleted ?? false,
+      category: _selectedCategory,
+      isCompleted: widget.existingTask?.isCompleted ?? false,
     );
 
-    widget.onSave(newTask);
-    Navigator.of(context).pop();
+    Navigator.pop(context);
+    widget.onSave(task);
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isEditing = widget.taskToEdit != null;
+    final dateStr =
+        '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
 
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-        left: 20,
-        right: 20,
-        top: 20,
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        16,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Handle Bar
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade400,
-                  borderRadius: BorderRadius.circular(10),
-                ),
+            Text(
+              widget.existingTask == null
+                  ? 'បន្ថែមការងារថ្មី (New Task)'
+              : 'កែប្រែការងារ (Edit Task)',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
               ),
             ),
-            const SizedBox(height: 16),
-            Text(
-              isEditing ? 'កែប្រែការងារ (Edit Task)' : 'បន្ថែមការងារថ្មី (New Task)',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 16),
-            // Title Input
+            const SizedBox(height: 14),
             TextField(
               controller: _titleController,
               decoration: InputDecoration(
                 labelText: 'ឈ្មោះការងារ (Task Title)*',
                 hintText: 'ឧ. រៀបចំរបាយការណ៍ប្រចាំខែ',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                prefixIcon: const Icon(Icons.title_rounded),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
               ),
             ),
             const SizedBox(height: 12),
-            // Description Input
             TextField(
               controller: _descController,
               maxLines: 2,
               decoration: InputDecoration(
                 labelText: 'ព័ត៌មានលម្អិត (Description)',
-                hintText: 'កំណត់ចំណាំបន្ថែម...',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                prefixIcon: const Icon(Icons.notes_rounded),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
               ),
             ),
-            const SizedBox(height: 16),
-            // Category Selection
-            const Text(
-              'ជ្រើសរើសផ្នែក (Category)',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _pickDate,
+                    icon: const Icon(Icons.calendar_today_rounded, size: 17),
+                    label: Text(dateStr),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _pickTime,
+                    icon: const Icon(Icons.access_time_rounded, size: 17),
+                    label: Text(_selectedTime != null
+                        ? '${_selectedTime!.hour.toString().padLeft(2, '0')}:${_selectedTime!.minute.toString().padLeft(2, '0')}'
+                        : 'ម៉ោង (Optional)'),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: TaskCategory.values.map((cat) {
-                  final isSelected = _selectedCategory == cat;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: FilterChip(
-                      selected: isSelected,
-                      label: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(cat.icon,
-                              size: 14,
-                              color: isSelected ? Colors.white : cat.color),
-                          const SizedBox(width: 4),
-                          Text(cat.displayName),
-                        ],
-                      ),
-                      selectedColor: cat.color,
-                      labelStyle: TextStyle(
-                        color: isSelected ? Colors.white : null,
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                      ),
-                      onSelected: (val) {
-                        setState(() => _selectedCategory = cat);
-                      },
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-            const SizedBox(height: 16),
-            // Priority Selection
+            const SizedBox(height: 12),
             const Text(
               'កម្រិតអាទិភាព (Priority)',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                _buildPriorityChip(TaskPriority.low, 'ទាប (Low)', Colors.green),
-                const SizedBox(width: 8),
-                _buildPriorityChip(TaskPriority.medium, 'មធ្យម (Medium)', Colors.orange),
-                const SizedBox(width: 8),
-                _buildPriorityChip(TaskPriority.high, 'ខ្ពស់ (High)', Colors.redAccent),
-              ],
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: TaskPriority.values
+                  .map((p) => _buildPriorityChip(p))
+                  .toList(),
             ),
-            const SizedBox(height: 16),
-            // Date & Time pickers
-            Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                            color: isDark ? Colors.grey.shade700 : Colors.grey.shade300),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.calendar_today_rounded, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            DateFormat('yyyy-MM-dd').format(_selectedDate),
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: InkWell(
-                    onTap: _pickTime,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                            color: isDark ? Colors.grey.shade700 : Colors.grey.shade300),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.access_time_rounded, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            _selectedTime.format(context),
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            // Submit Button
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: _submit,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4F46E5),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                child: Text(
-                  isEditing ? 'រក្សាទុកការកែប្រែ (Update Task)' : 'រក្សាទុកការងារ (Create Task)',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<TaskCategory>(
+              initialValue: _selectedCategory,
+              decoration: InputDecoration(
+                labelText: 'ជ្រើសរើសផ្នែក (Category)',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
+              items: TaskCategory.values
+                  .map((c) => DropdownMenuItem(
+                        value: c,
+                        child: Text(c.labelKm),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _selectedCategory = v);
+              },
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _submit,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF2563EB),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              icon: const Icon(Icons.check_rounded),
+              label: Text(
+                widget.existingTask == null
+                    ? 'រក្សាទុកការងារ (Create Task)'
+                    : 'រក្សាទុកការកែប្រែ (Update Task)',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildPriorityChip(TaskPriority priority, String label, Color color) {
-    final isSelected = _selectedPriority == priority;
-    return Expanded(
-      child: InkWell(
-        onTap: () => setState(() => _selectedPriority = priority),
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: isSelected ? color : color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: color, width: isSelected ? 1.5 : 1),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? Colors.white : color,
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-      ),
+  Widget _buildPriorityChip(TaskPriority p) {
+    final selected = _selectedPriority == p;
+    return ChoiceChip(
+      label: Text(p.labelKm),
+      selected: selected,
+      onSelected: (_) => setState(() => _selectedPriority = p),
     );
   }
 }

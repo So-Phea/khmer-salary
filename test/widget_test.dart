@@ -2,8 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tica/main.dart';
 
 void main() {
-  testWidgets('TicaApp smoke test', (WidgetTester tester) async {
+  testWidgets('Khmer Salary app smoke test', (WidgetTester tester) async {
     await tester.pumpWidget(const TicaApp());
-    expect(find.byType(TicaApp), findsOneWidget);
+    expect(find.textContaining('Khmer Salary'), findsWidgets);
   });
 }

@@ -1,11 +1,11 @@
 {
-    "name": "Khmer Salary (ប្រាក់ខែខ្មែរ)",
+    "name": "Khmer Salary",
     "short_name": "Khmer Salary",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0F172A",
-    "theme_color": "#1E3A8A",
-    "description": "Khmer Salary - កម្មវិធីកត់ត្រាម៉ោងការងារ និងគណនាប្រាក់ខែសុក្រឹតដល់កម្រិតនាទីសម្រាប់ពលករខ្មែរ",
+    "background_color": "#0B1120",
+    "theme_color": "#1D4ED8",
+    "description": "Khmer Salary - គណនាប្រាក់ខែ និងម៉ោងការងារ",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
@@ -18,18 +18,6 @@
             "src": "icons/Icon-512.png",
             "sizes": "512x512",
             "type": "image/png"
-        },
-        {
-            "src": "icons/Icon-maskable-192.png",
-            "sizes": "192x192",
-            "type": "image/png",
-            "purpose": "maskable"
-        },
-        {
-            "src": "icons/Icon-maskable-512.png",
-            "sizes": "512x512",
-            "type": "image/png",
-            "purpose": "maskable"
         }
     ]
 }

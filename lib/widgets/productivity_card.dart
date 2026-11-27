@@ -1,38 +1,40 @@
 import 'package:flutter/material.dart';
+import '../models/task_model.dart';
 
 class ProductivityCard extends StatelessWidget {
-  final int totalTasks;
-  final int completedTasks;
-  final int overdueTasks;
+  final List<Task> tasks;
 
-  const ProductivityCard({
-    super.key,
-    required this.totalTasks,
-    required this.completedTasks,
-    required this.overdueTasks,
-  });
+  const ProductivityCard({super.key, required this.tasks});
 
   @override
   Widget build(BuildContext context) {
-    final double completionRate =
-        totalTasks > 0 ? (completedTasks / totalTasks) : 0.0;
-    final int percentage = (completionRate * 100).toInt();
+    final total = tasks.length;
+    final completed = tasks.where((t) => t.isCompleted).length;
+    final pending = total - completed;
+    final progress = total == 0 ? 1.0 : (completed / total);
+    final pct = (progress * 100).round();
+
+    String statusMsg = 'អស្ចារ្យណាស់! រួចរាល់អស់ហើយ';
+    if (pending > 0) {
+      statusMsg = pct >= 50
+          ? 'ល្អបង្គួរ! នៅសល់ការងារមួយចំនួនទៀតត្រូវបញ្ចប់'
+          : 'ព្យាយាមបន្ថែមទៀត! ចាប់ផ្ដើមពីការងារអាទិភាពខ្ពស់';
+    }
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF4F46E5), Color(0xFF7C3AED)],
+          colors: [Color(0xFF1E3A8A), Color(0xFF2563EB)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF4F46E5).withValues(alpha: 0.35),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
+            color: const Color(0xFF2563EB).withValues(alpha: 0.28),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -40,73 +42,68 @@ class ProductivityCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'វឌ្ឍនភាពថ្ងៃនេះ (Daily Progress)',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    percentage >= 100
-                        ? 'អស្ចារ្យណាស់! រួចរាល់អស់ហើយ 🎉'
-                        : '$percentage% បានបញ្ចប់',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              // Circular Progress Indicator
-              Stack(
-                alignment: Alignment.center,
-                children: [
-                  SizedBox(
-                    width: 58,
-                    height: 58,
-                    child: CircularProgressIndicator(
-                      value: completionRate,
-                      strokeWidth: 6,
-                      backgroundColor: Colors.white.withValues(alpha: 0.2),
-                      valueColor: const AlwaysStoppedAnimation<Color>(
-                        Color(0xFF34D399), // Mint green
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'វឌ្ឍនភាពថ្ងៃនេះ (Daily Progress)',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
-                  Text(
-                    '$percentage%',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
+                    const SizedBox(height: 4),
+                    Text(
+                      statusMsg,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
+                  ],
+                ),
+              ),
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '$pct%',
+                  style: const TextStyle(
+                    color: Color(0xFFFDE68A),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
                   ),
-                ],
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 18),
-          // Task Statistics Counters
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 8,
+              backgroundColor: Colors.white24,
+              valueColor:
+                  const AlwaysStoppedAnimation<Color>(Color(0xFFFBBF24)),
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _buildStatItem('សរុប', '$totalTasks', Icons.format_list_bulleted),
-              _buildStatItem('រួចរាល់', '$completedTasks', Icons.check_circle_outline),
-              _buildStatItem(
-                  'នៅសល់', '${totalTasks - completedTasks}', Icons.hourglass_empty),
-              if (overdueTasks > 0)
-                _buildStatItem(
-                    'ហួសកំណត់', '$overdueTasks', Icons.warning_amber_rounded,
-                    isWarning: true),
+              _buildStatItem('ការងារសរុប', '$total'),
+              _buildStatItem('បានបញ្ចប់', '$completed'),
+              _buildStatItem('នៅសល់', '$pending'),
             ],
           ),
         ],
@@ -114,43 +111,22 @@ class ProductivityCard extends StatelessWidget {
     );
   }
 
-  Widget _buildStatItem(String label, String count, IconData icon,
-      {bool isWarning = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: isWarning
-            ? Colors.red.withValues(alpha: 0.25)
-            : Colors.white.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: isWarning ? Colors.redAccent : Colors.white),
-          const SizedBox(width: 5),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                count,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                ),
-              ),
-              Text(
-                label,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.8),
-                  fontSize: 10,
-                ),
-              ),
-            ],
+  Widget _buildStatItem(String label, String value) {
+    return Row(
+      children: [
+        Text(
+          '$label: ',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        Text(
+          value,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

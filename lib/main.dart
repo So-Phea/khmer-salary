@@ -1,17 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'models/payroll_model.dart';
 import 'models/task_model.dart';
 import 'models/user_model.dart';
-import 'models/payroll_model.dart';
-import 'services/storage_service.dart';
-import 'services/localization_service.dart';
-import 'screens/dashboard_screen.dart';
-import 'screens/calendar_screen.dart';
 import 'screens/analytics_screen.dart';
-import 'screens/profile_screen.dart';
+import 'screens/calendar_screen.dart';
+import 'screens/dashboard_screen.dart';
 import 'screens/payroll_screen.dart';
+import 'screens/profile_screen.dart';
+import 'services/exchange_rate_service.dart';
+import 'services/localization_service.dart';
+import 'services/storage_service.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+    ),
+  );
   runApp(const TicaApp());
 }
 
@@ -23,12 +30,11 @@ class TicaApp extends StatefulWidget {
 }
 
 class _TicaAppState extends State<TicaApp> {
-  bool _isDarkMode = false;
-  bool _isLoading = true;
+  AppUser _user = const AppUser();
   List<Task> _tasks = [];
-  late AppUser _user;
+  SalaryConfig _salaryConfig = const SalaryConfig();
   AppLanguage _language = AppLanguage.khmer;
-  SalaryConfig _salaryConfig = SalaryConfig();
+  bool _isDarkMode = false;
 
   @override
   void initState() {
@@ -37,162 +43,166 @@ class _TicaAppState extends State<TicaApp> {
   }
 
   Future<void> _loadInitialData() async {
-    final tasks = await StorageService.loadTasks();
     final user = await StorageService.loadUser();
-    final isDark = await StorageService.loadDarkMode();
+    final tasks = await StorageService.loadTasks();
+    var config = await StorageService.loadSalaryConfig();
     final lang = await StorageService.loadLanguage();
-    final config = await StorageService.loadSalaryConfig();
+    final isDark = await StorageService.loadDarkMode();
+    final cachedRates = await ExchangeRateService.getCachedRates();
 
-    setState(() {
-      _tasks = tasks;
-      _user = user;
-      _isDarkMode = isDark;
-      _language = lang;
-      _salaryConfig = config;
-      _isLoading = false;
+    config = config.copyWith(
+      krwToKhrRate: cachedRates.krwToKhr,
+      krwToUsdRate: cachedRates.krwToUsd,
+    );
+
+    if (mounted) {
+      setState(() {
+        _user = user;
+        _tasks = tasks;
+        _salaryConfig = config;
+        _language = lang;
+        _isDarkMode = isDark;
+      });
+    }
+
+    // Auto-fetch fresh live rates from international market in background
+    ExchangeRateService.fetchLiveRates().then((live) {
+      if (mounted) {
+        setState(() {
+          _salaryConfig = _salaryConfig.copyWith(
+            krwToKhrRate: live.krwToKhr,
+            krwToUsdRate: live.krwToUsd,
+          );
+        });
+        StorageService.saveSalaryConfig(_salaryConfig);
+      }
     });
   }
 
-  void _toggleDarkMode(bool value) async {
-    setState(() => _isDarkMode = value);
-    await StorageService.saveDarkMode(value);
+  Future<void> _updateUser(AppUser user) async {
+    setState(() => _user = user);
+    await StorageService.saveUser(user);
   }
 
-  void _updateLanguage(AppLanguage lang) async {
-    setState(() => _language = lang);
-    await StorageService.saveLanguage(lang);
-  }
-
-  void _updateSalaryConfig(SalaryConfig config) async {
+  Future<void> _updateSalaryConfig(SalaryConfig config) async {
     setState(() => _salaryConfig = config);
     await StorageService.saveSalaryConfig(config);
   }
 
-  void _toggleTaskCompletion(Task task) async {
-    setState(() {
-      final index = _tasks.indexWhere((t) => t.id == task.id);
-      if (index != -1) {
-        _tasks[index] = task.copyWith(isCompleted: !task.isCompleted);
-      }
-    });
-    await StorageService.saveTasks(_tasks);
+  Future<void> _updateLanguage(AppLanguage lang) async {
+    setState(() => _language = lang);
+    await StorageService.saveLanguage(lang);
   }
 
-  void _deleteTask(String id) async {
-    setState(() {
-      _tasks.removeWhere((t) => t.id == id);
-    });
-    await StorageService.saveTasks(_tasks);
+  Future<void> _toggleDarkMode(bool isDark) async {
+    setState(() => _isDarkMode = isDark);
+    await StorageService.saveDarkMode(isDark);
   }
 
-  void _saveTask(Task task) async {
-    setState(() {
-      final index = _tasks.indexWhere((t) => t.id == task.id);
-      if (index != -1) {
-        _tasks[index] = task;
-      } else {
-        _tasks.insert(0, task);
-      }
-    });
-    await StorageService.saveTasks(_tasks);
+  Future<void> _saveTask(Task task) async {
+    final idx = _tasks.indexWhere((t) => t.id == task.id);
+    final updated = List<Task>.from(_tasks);
+    if (idx >= 0) {
+      updated[idx] = task;
+    } else {
+      updated.insert(0, task);
+    }
+    setState(() => _tasks = updated);
+    await StorageService.saveTasks(updated);
   }
 
-  void _updateUser(AppUser updatedUser) async {
-    setState(() => _user = updatedUser);
-    await StorageService.saveUser(updatedUser);
+  Future<void> _toggleTaskCompletion(String id) async {
+    final updated = _tasks
+        .map((t) => t.id == id ? t.copyWith(isCompleted: !t.isCompleted) : t)
+        .toList();
+    setState(() => _tasks = updated);
+    await StorageService.saveTasks(updated);
+  }
+
+  Future<void> _deleteTask(String id) async {
+    final updated = _tasks.where((t) => t.id != id).toList();
+    setState(() => _tasks = updated);
+    await StorageService.saveTasks(updated);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: const Scaffold(
-          body: Center(
-            child: CircularProgressIndicator(color: Color(0xFF4F46E5)),
-          ),
-        ),
-      );
-    }
+    final lightTheme = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF1D4ED8),
+        brightness: Brightness.light,
+        primary: const Color(0xFF1D4ED8),
+        secondary: const Color(0xFFD97706),
+      ),
+      scaffoldBackgroundColor: const Color(0xFFF1F5F9),
+    );
+
+    final darkTheme = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF2563EB),
+        brightness: Brightness.dark,
+        primary: const Color(0xFF3B82F6),
+        secondary: const Color(0xFFF59E0B),
+      ),
+      scaffoldBackgroundColor: const Color(0xFF0B1120),
+    );
 
     return MaterialApp(
-      title: 'Khmer Salary - គណនាប្រាក់ខែ និងម៉ោងការងារ',
+      title: LocalizationService.tr(_language, 'app_title'),
       debugShowCheckedModeBanner: false,
+      theme: lightTheme,
+      darkTheme: darkTheme,
       themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.light,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4F46E5),
-          brightness: Brightness.light,
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFFF8FAFC),
-          foregroundColor: Colors.black87,
-          elevation: 0,
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4F46E5),
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF0F172A),
-          foregroundColor: Colors.white,
-          elevation: 0,
-        ),
-      ),
       home: MainNavigationShell(
-        tasks: _tasks,
         user: _user,
-        isDarkMode: _isDarkMode,
-        language: _language,
+        tasks: _tasks,
         salaryConfig: _salaryConfig,
-        onToggleDarkMode: _toggleDarkMode,
-        onUpdateLanguage: _updateLanguage,
-        onUpdateSalaryConfig: _updateSalaryConfig,
+        language: _language,
+        isDarkMode: _isDarkMode,
+        onSaveTask: _saveTask,
         onToggleTask: _toggleTaskCompletion,
         onDeleteTask: _deleteTask,
-        onSaveTask: _saveTask,
         onUpdateUser: _updateUser,
+        onUpdateConfig: _updateSalaryConfig,
+        onUpdateLanguage: _updateLanguage,
+        onToggleDarkMode: _toggleDarkMode,
       ),
     );
   }
 }
 
 class MainNavigationShell extends StatefulWidget {
-  final List<Task> tasks;
   final AppUser user;
-  final bool isDarkMode;
-  final AppLanguage language;
+  final List<Task> tasks;
   final SalaryConfig salaryConfig;
-  final Function(bool) onToggleDarkMode;
-  final Function(AppLanguage) onUpdateLanguage;
-  final Function(SalaryConfig) onUpdateSalaryConfig;
-  final Function(Task) onToggleTask;
-  final Function(String) onDeleteTask;
-  final Function(Task) onSaveTask;
-  final Function(AppUser) onUpdateUser;
+  final AppLanguage language;
+  final bool isDarkMode;
+  final ValueChanged<Task> onSaveTask;
+  final ValueChanged<String> onToggleTask;
+  final ValueChanged<String> onDeleteTask;
+  final ValueChanged<AppUser> onUpdateUser;
+  final ValueChanged<SalaryConfig> onUpdateConfig;
+  final ValueChanged<AppLanguage> onUpdateLanguage;
+  final ValueChanged<bool> onToggleDarkMode;
 
   const MainNavigationShell({
     super.key,
-    required this.tasks,
     required this.user,
-    required this.isDarkMode,
-    required this.language,
+    required this.tasks,
     required this.salaryConfig,
-    required this.onToggleDarkMode,
-    required this.onUpdateLanguage,
-    required this.onUpdateSalaryConfig,
+    required this.language,
+    required this.isDarkMode,
+    required this.onSaveTask,
     required this.onToggleTask,
     required this.onDeleteTask,
-    required this.onSaveTask,
     required this.onUpdateUser,
+    required this.onUpdateConfig,
+    required this.onUpdateLanguage,
+    required this.onToggleDarkMode,
   });
 
   @override
@@ -200,77 +210,97 @@ class MainNavigationShell extends StatefulWidget {
 }
 
 class _MainNavigationShellState extends State<MainNavigationShell> {
-  int _currentIndex = 2; // Default to Payroll & Work Hours tab
+  // Open directly on Payroll & Work-Hours Calendar tab (index 2) for instant access!
+  int _currentIndex = 2;
+
+  String _tr(String key) => LocalizationService.tr(widget.language, key);
 
   @override
   Widget build(BuildContext context) {
-    final lang = widget.language;
-    final List<Widget> pages = [
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final screens = [
       DashboardScreen(
-        tasks: widget.tasks,
         user: widget.user,
+        tasks: widget.tasks,
+        language: widget.language,
+        onSaveTask: widget.onSaveTask,
         onToggleTask: widget.onToggleTask,
         onDeleteTask: widget.onDeleteTask,
-        onSaveTask: widget.onSaveTask,
       ),
       CalendarScreen(
         tasks: widget.tasks,
+        language: widget.language,
+        onSaveTask: widget.onSaveTask,
         onToggleTask: widget.onToggleTask,
         onDeleteTask: widget.onDeleteTask,
-        onSaveTask: widget.onSaveTask,
       ),
       PayrollScreen(
-        user: widget.user,
-        language: widget.language,
         salaryConfig: widget.salaryConfig,
-        onUpdateSalaryConfig: widget.onUpdateSalaryConfig,
+        language: widget.language,
+        onUpdateConfig: widget.onUpdateConfig,
+        onUpdateLanguage: widget.onUpdateLanguage,
       ),
-      AnalyticsScreen(tasks: widget.tasks),
+      AnalyticsScreen(
+        tasks: widget.tasks,
+        language: widget.language,
+      ),
       ProfileScreen(
         user: widget.user,
-        isDarkMode: widget.isDarkMode,
-        language: widget.language,
         salaryConfig: widget.salaryConfig,
-        onToggleDarkMode: widget.onToggleDarkMode,
+        language: widget.language,
+        isDarkMode: widget.isDarkMode,
         onUpdateUser: widget.onUpdateUser,
-        onLanguageChanged: widget.onUpdateLanguage,
-        onUpdateSalaryConfig: widget.onUpdateSalaryConfig,
+        onUpdateConfig: widget.onUpdateConfig,
+        onUpdateLanguage: widget.onUpdateLanguage,
+        onToggleDarkMode: widget.onToggleDarkMode,
       ),
     ];
 
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: pages,
+        children: screens,
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
+        onDestinationSelected: (idx) {
+          HapticFeedback.selectionClick();
+          setState(() => _currentIndex = idx);
+        },
+        height: 66,
+        backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+        indicatorColor: const Color(0xFF2563EB).withValues(alpha: 0.16),
         destinations: [
           NavigationDestination(
-            icon: const Icon(Icons.dashboard_outlined),
-            selectedIcon: const Icon(Icons.dashboard_rounded),
-            label: LocalizationService.tr('tab_dashboard', lang),
+            icon: const Icon(Icons.check_box_outlined),
+            selectedIcon:
+                const Icon(Icons.check_box_rounded, color: Color(0xFF2563EB)),
+            label: _tr('tab_dashboard'),
           ),
           NavigationDestination(
-            icon: const Icon(Icons.calendar_month_outlined),
-            selectedIcon: const Icon(Icons.calendar_month_rounded),
-            label: LocalizationService.tr('tab_calendar', lang),
+            icon: const Icon(Icons.event_note_outlined),
+            selectedIcon:
+                const Icon(Icons.event_note_rounded, color: Color(0xFF2563EB)),
+            label: _tr('tab_calendar'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.payments_outlined),
-            selectedIcon: const Icon(Icons.payments_rounded),
-            label: LocalizationService.tr('tab_payroll', lang),
+            selectedIcon:
+                const Icon(Icons.payments_rounded, color: Color(0xFF2563EB)),
+            label: _tr('tab_payroll'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.bar_chart_outlined),
-            selectedIcon: const Icon(Icons.bar_chart_rounded),
-            label: LocalizationService.tr('tab_analytics', lang),
+            selectedIcon:
+                const Icon(Icons.bar_chart_rounded, color: Color(0xFF2563EB)),
+            label: _tr('tab_analytics'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.person_outline_rounded),
-            selectedIcon: const Icon(Icons.person_rounded),
-            label: LocalizationService.tr('tab_profile', lang),
+            selectedIcon:
+                const Icon(Icons.person_rounded, color: Color(0xFF2563EB)),
+            label: _tr('tab_profile'),
           ),
         ],
       ),

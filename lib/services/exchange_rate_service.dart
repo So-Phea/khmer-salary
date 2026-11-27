@@ -5,132 +5,131 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ExchangeRateResult {
   final double krwToKhr;
   final double krwToUsd;
-  final DateTime lastUpdated;
+  final String lastUpdated;
   final bool isLive;
-  final String? errorMessage;
 
-  ExchangeRateResult({
+  const ExchangeRateResult({
     required this.krwToKhr,
     required this.krwToUsd,
     required this.lastUpdated,
     required this.isLive,
-    this.errorMessage,
   });
 
+  /// 10,000 KRW in KHR (e.g., 31,067)
+  int get tenThousandWonToKhr => (krwToKhr * 10000).round();
+
+  /// 1 USD in KRW (e.g., 1,325)
+  int get oneUsdToWon => krwToUsd > 0 ? (1.0 / krwToUsd).round() : 1350;
+
   String get formattedKhrRate => krwToKhr.toStringAsFixed(2);
-  String get formattedUsdRate => krwToUsd.toStringAsFixed(5);
+  String get formattedTenThousandWonToKhr {
+    return tenThousandWonToKhr.toString().replaceAllMapped(
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+          (m) => '${m[1]},',
+        );
+  }
+
+  String get formattedOneUsdToWon {
+    return oneUsdToWon.toString().replaceAllMapped(
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+          (m) => '${m[1]},',
+        );
+  }
 }
 
 class ExchangeRateService {
-  static const String _prefKhrKey = 'pref_krw_to_khr_rate';
-  static const String _prefUsdKey = 'pref_krw_to_usd_rate';
-  static const String _prefUpdateKey = 'pref_exchange_last_updated';
+  static const String _kKhrKey = 'pref_krw_to_khr_rate';
+  static const String _kUsdKey = 'pref_krw_to_usd_rate';
+  static const String _kLastUpdatedKey = 'pref_exchange_last_updated';
 
-  static const double defaultKrwToKhr = 3.05;
-  static const double defaultKrwToUsd = 0.00075;
+  static double tenThousandWonToKhr(double krwToKhrRate) => krwToKhrRate * 10000;
+  static double oneUsdToWon(double krwToUsdRate) =>
+      krwToUsdRate > 0 ? (1.0 / krwToUsdRate) : 1350.0;
 
-  /// Loads cached rates from local storage
   static Future<ExchangeRateResult> getCachedRates() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final khr = prefs.getDouble(_prefKhrKey) ?? defaultKrwToKhr;
-      final usd = prefs.getDouble(_prefUsdKey) ?? defaultKrwToUsd;
-      final timeStr = prefs.getString(_prefUpdateKey);
-      final dt = timeStr != null ? DateTime.tryParse(timeStr) ?? DateTime.now() : DateTime.now();
-
-      return ExchangeRateResult(
-        krwToKhr: khr,
-        krwToUsd: usd,
-        lastUpdated: dt,
-        isLive: false,
-      );
-    } catch (_) {
-      return ExchangeRateResult(
-        krwToKhr: defaultKrwToKhr,
-        krwToUsd: defaultKrwToUsd,
-        lastUpdated: DateTime.now(),
-        isLive: false,
-      );
-    }
-  }
-
-  /// Fetches live rates from open API with fallback and caching
-  static Future<ExchangeRateResult> fetchLiveRates() async {
-    // 1. Try Primary Open API: open.er-api.com
-    try {
-      final res = await http
-          .get(Uri.parse('https://open.er-api.com/v6/latest/KRW'))
-          .timeout(const Duration(seconds: 6));
-
-      if (res.statusCode == 200) {
-        final data = json.decode(res.body);
-        if (data['result'] == 'success' && data['rates'] != null) {
-          final rates = data['rates'] as Map<String, dynamic>;
-          final khr = (rates['KHR'] as num?)?.toDouble() ?? defaultKrwToKhr;
-          final usd = (rates['USD'] as num?)?.toDouble() ?? defaultKrwToUsd;
-          final now = DateTime.now();
-
-          await _persistRates(khr, usd, now);
-
-          return ExchangeRateResult(
-            krwToKhr: khr,
-            krwToUsd: usd,
-            lastUpdated: now,
-            isLive: true,
-          );
-        }
-      }
-    } catch (_) {
-      // Continue to secondary fallback
-    }
-
-    // 2. Try Secondary Fallback API
-    try {
-      final res = await http
-          .get(Uri.parse('https://api.exchangerate-api.com/v4/latest/KRW'))
-          .timeout(const Duration(seconds: 5));
-
-      if (res.statusCode == 200) {
-        final data = json.decode(res.body);
-        if (data['rates'] != null) {
-          final rates = data['rates'] as Map<String, dynamic>;
-          final khr = (rates['KHR'] as num?)?.toDouble() ?? defaultKrwToKhr;
-          final usd = (rates['USD'] as num?)?.toDouble() ?? defaultKrwToUsd;
-          final now = DateTime.now();
-
-          await _persistRates(khr, usd, now);
-
-          return ExchangeRateResult(
-            krwToKhr: khr,
-            krwToUsd: usd,
-            lastUpdated: now,
-            isLive: true,
-          );
-        }
-      }
-    } catch (_) {
-      // Fall through to cached rates
-    }
-
-    // 3. Fallback to cached or default rates if offline
-    final cached = await getCachedRates();
+    final prefs = await SharedPreferences.getInstance();
+    final khr = prefs.getDouble(_kKhrKey) ?? 3.10;
+    final usd = prefs.getDouble(_kUsdKey) ?? (1.0 / 1325.0);
+    final updated = prefs.getString(_kLastUpdatedKey) ?? 'Offline';
     return ExchangeRateResult(
-      krwToKhr: cached.krwToKhr,
-      krwToUsd: cached.krwToUsd,
-      lastUpdated: cached.lastUpdated,
+      krwToKhr: khr,
+      krwToUsd: usd,
+      lastUpdated: updated,
       isLive: false,
-      errorMessage: 'មិនអាចភ្ជាប់បណ្តាញបានទេ (ប្រើប្រាស់ទិន្នន័យចុងក្រោយ)',
     );
   }
 
-  static Future<void> saveManualRates(double khr, double usd) async {
-    await _persistRates(khr, usd, DateTime.now());
+  static Future<ExchangeRateResult> fetchLiveRates() async {
+    final urls = [
+      'https://open.er-api.com/v6/latest/KRW',
+      'https://api.exchangerate-api.com/v4/latest/KRW',
+    ];
+
+    for (final url in urls) {
+      try {
+        final response = await http
+            .get(Uri.parse(url))
+            .timeout(const Duration(seconds: 7));
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final rates = data['rates'] as Map<String, dynamic>?;
+          if (rates != null) {
+            final khr = (rates['KHR'] as num?)?.toDouble() ?? 3.10;
+            final usd = (rates['USD'] as num?)?.toDouble() ?? (1.0 / 1325.0);
+            final now = DateTime.now();
+            final stamp =
+                '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+            await _persistRates(khr, usd, stamp);
+            return ExchangeRateResult(
+              krwToKhr: khr,
+              krwToUsd: usd,
+              lastUpdated: stamp,
+              isLive: true,
+            );
+          }
+        }
+      } catch (_) {
+        // Fallback to next URL or cached rate
+      }
+    }
+
+    return getCachedRates();
   }
 
-  static Future<void> _persistRates(double khr, double usd, DateTime time) async {
+  /// Intelligently parses user inputs:
+  /// - If user enters 31000 for 10k KRW -> translates to 3.10 KRW to KHR
+  /// - If user enters 3.10 -> accepts directly as 3.10
+  /// - If user enters 1325 for $1 USD -> translates to 1/1325 = 0.0007547
+  /// - If user enters 0.00075 -> accepts directly
+  static Future<ExchangeRateResult> saveManualRates(
+      double rawKhr, double rawUsd) async {
+    double finalKhr = rawKhr;
+    if (rawKhr > 100) {
+      finalKhr = rawKhr / 10000.0;
+    }
+
+    double finalUsd = rawUsd;
+    if (rawUsd > 10) {
+      finalUsd = 1.0 / rawUsd;
+    }
+
+    final now = DateTime.now();
+    final stamp =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} (Manual)';
+    await _persistRates(finalKhr, finalUsd, stamp);
+    return ExchangeRateResult(
+      krwToKhr: finalKhr,
+      krwToUsd: finalUsd,
+      lastUpdated: stamp,
+      isLive: true,
+    );
+  }
+
+  static Future<void> _persistRates(
+      double khr, double usd, String stamp) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_prefKhrKey, khr);
-    await prefs.setDouble(_prefUsdKey, usd);
-    await prefs.setString(_prefUpdateKey, time.toIso8601String());
+    await prefs.setDouble(_kKhrKey, khr);
+    await prefs.setDouble(_kUsdKey, usd);
+    await prefs.setString(_kLastUpdatedKey, stamp);
   }
 }
