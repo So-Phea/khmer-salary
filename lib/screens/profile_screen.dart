@@ -13,6 +13,7 @@ class ProfileScreen extends StatelessWidget {
   final ValueChanged<SalaryConfig> onUpdateConfig;
   final ValueChanged<AppLanguage> onUpdateLanguage;
   final ValueChanged<bool> onToggleDarkMode;
+  final Future<void> Function()? onResetAllData;
 
   const ProfileScreen({
     super.key,
@@ -24,6 +25,7 @@ class ProfileScreen extends StatelessWidget {
     required this.onUpdateConfig,
     required this.onUpdateLanguage,
     required this.onToggleDarkMode,
+    this.onResetAllData,
   });
 
   String _tr(String key, [Map<String, String>? params]) =>
@@ -107,53 +109,141 @@ class ProfileScreen extends StatelessWidget {
   }
 
   void _showExchangeRateDialog(BuildContext context) {
-    final khrCtrl = TextEditingController(
-        text: salaryConfig.krwToKhrRate.toStringAsFixed(2));
-    final usdCtrl = TextEditingController(
-        text: salaryConfig.krwToUsdRate.toStringAsFixed(5));
+    final curKhr10k =
+        ExchangeRateService.tenThousandWonToKhr(salaryConfig.krwToKhrRate);
+    final curUsdWon =
+        ExchangeRateService.oneUsdToWon(salaryConfig.krwToUsdRate);
+    final curThb10k =
+        ExchangeRateService.tenThousandWonToThb(salaryConfig.krwToThbRate);
+    final khrCtrl = TextEditingController(text: curKhr10k.round().toString());
+    final usdCtrl = TextEditingController(text: curUsdWon.round().toString());
+    final thbCtrl = TextEditingController(text: curThb10k.round().toString());
+    bool isFetching = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(_tr('exchange_rate_setting')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: khrCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: _tr('exchange_khr_input_label'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: usdCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: _tr('exchange_usd_input_label'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: thbCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: _tr('exchange_thb_input_label'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: isFetching
+                        ? null
+                        : () async {
+                            setDialogState(() => isFetching = true);
+                            final res =
+                                await ExchangeRateService.fetchLiveRates();
+                            setDialogState(() {
+                              isFetching = false;
+                              khrCtrl.text =
+                                  (res.krwToKhr * 10000).round().toString();
+                              usdCtrl.text = res.oneUsdToWon.toString();
+                              thbCtrl.text =
+                                  (res.krwToThb * 10000).round().toString();
+                            });
+                          },
+                    icon: const Icon(Icons.sync_rounded, size: 17),
+                    label: Text(_tr('exchange_live_fetch_btn')),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(_tr('btn_cancel')),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final khrVal =
+                    double.tryParse(khrCtrl.text.trim()) ?? curKhr10k;
+                final usdVal =
+                    double.tryParse(usdCtrl.text.trim()) ?? curUsdWon;
+                final thbVal =
+                    double.tryParse(thbCtrl.text.trim()) ?? curThb10k;
+                final res = await ExchangeRateService.saveManualRates(
+                    khrVal, usdVal, thbVal);
+                onUpdateConfig(
+                  salaryConfig.copyWith(
+                    krwToKhrRate: res.krwToKhr,
+                    krwToUsdRate: res.krwToUsd,
+                    krwToThbRate: res.krwToThb,
+                  ),
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: Text(_tr('btn_save')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmResetAllData(BuildContext context) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(_tr('live_rate_title')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: khrCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: '1 វ៉ុន (KRW ₩) ទៅ រៀលខ្មែរ (KHR ៛)',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: usdCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: '1 វ៉ុន (KRW ₩) ទៅ ដុល្លារ (USD \$)',
-              ),
-            ),
-          ],
-        ),
+        title: Text(_tr('reset_all_data_title')),
+        content: Text(_tr('reset_all_data_confirm')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text(_tr('btn_cancel')),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
             onPressed: () async {
-              final khr = double.tryParse(khrCtrl.text) ?? 3.00;
-              final usd = double.tryParse(usdCtrl.text) ?? 0.00074;
-              await ExchangeRateService.saveManualRates(khr, usd);
-              onUpdateConfig(
-                salaryConfig.copyWith(krwToKhrRate: khr, krwToUsdRate: usd),
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
+              Navigator.pop(ctx);
+              await onResetAllData?.call();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    behavior: SnackBarBehavior.floating,
+                    content: Text(_tr('reset_all_data_done')),
+                  ),
+                );
+              }
             },
-            child: Text(_tr('btn_save')),
+            child: Text(_tr('btn_delete')),
           ),
         ],
       ),
@@ -372,6 +462,7 @@ class ProfileScreen extends StatelessWidget {
                   final newCfg = salaryConfig.copyWith(
                     payDay: currentPayDay,
                     cycleStartDay: isAutoStart ? null : currentStartDay,
+                    clearCycleStartDay: isAutoStart,
                     usePayCycle: useCycle,
                   );
                   onUpdateConfig(newCfg);
@@ -540,6 +631,24 @@ class ProfileScreen extends StatelessWidget {
                     value: isDarkMode,
                     onChanged: onToggleDarkMode,
                   ),
+                  if (onResetAllData != null) ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.cleaning_services_rounded,
+                          color: Color(0xFFDC2626)),
+                      title: Text(
+                        _tr('reset_all_data_title'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFDC2626),
+                        ),
+                      ),
+                      subtitle: Text(_tr('reset_all_data_desc')),
+                      trailing: const Icon(Icons.chevron_right_rounded,
+                          color: Color(0xFFDC2626)),
+                      onTap: () => _confirmResetAllData(context),
+                    ),
+                  ],
                 ],
               ),
             ),

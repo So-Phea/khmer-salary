@@ -8,9 +8,9 @@ class AppUser {
 
   const AppUser({
     this.id = 'user_1',
-    this.name = 'Sophea Lan',
-    this.email = 'sophea@tica.app',
-    this.role = 'ពលករ / បុគ្គលិក (EPS Korea)',
+    this.name = 'Khmer Salary',
+    this.email = '',
+    this.role = '',
     this.isPremium = true,
     this.isAuthenticated = true,
   });
@@ -45,9 +45,9 @@ class AppUser {
   factory AppUser.fromJson(Map<String, dynamic> json) {
     return AppUser(
       id: json['id']?.toString() ?? 'user_1',
-      name: json['name']?.toString() ?? 'Sophea Lan',
-      email: json['email']?.toString() ?? 'sophea@tica.app',
-      role: json['role']?.toString() ?? 'ពលករ / បុគ្គលិក (EPS Korea)',
+      name: json['name']?.toString() ?? 'Khmer Salary',
+      email: json['email']?.toString() ?? '',
+      role: json['role']?.toString() ?? '',
       isPremium: json['isPremium'] as bool? ?? true,
       isAuthenticated: json['isAuthenticated'] as bool? ?? true,
     );

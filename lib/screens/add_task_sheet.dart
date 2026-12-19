@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/task_model.dart';
 
@@ -110,12 +111,18 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
     final dateStr =
         '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
 
+    final mq = MediaQuery.of(context);
+    final bottomInset = math.max(
+      math.max(mq.padding.bottom, mq.viewPadding.bottom),
+      mq.viewInsets.bottom,
+    );
+
     return Container(
       padding: EdgeInsets.fromLTRB(
         20,
         16,
         20,
-        MediaQuery.of(context).viewInsets.bottom + 20,
+        bottomInset + 20,
       ),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : Colors.white,

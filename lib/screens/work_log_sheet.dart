@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/payroll_model.dart';
@@ -35,11 +36,17 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
   TimeOfDay _checkIn = const TimeOfDay(hour: 8, minute: 0);
   TimeOfDay _checkOut = const TimeOfDay(hour: 17, minute: 0);
   late TextEditingController _noteController;
+  late List<MoneyEntry> _customPayEntries;
+  late bool _overrideCalculatedPay;
+  String _selectedPayCurrency = 'KRW';
+  final TextEditingController _payAmountCtrl = TextEditingController();
+  final TextEditingController _payLabelCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     final log = widget.existingLog;
+    _selectedPayCurrency = widget.config.salaryCurrency;
     if (log != null) {
       _status = log.status;
       _regHours = log.regularHoursPart;
@@ -51,6 +58,8 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
       _checkOut =
           _parseTime(log.checkOut) ?? const TimeOfDay(hour: 17, minute: 0);
       _noteController = TextEditingController(text: log.note);
+      _customPayEntries = List<MoneyEntry>.from(log.customPayEntries);
+      _overrideCalculatedPay = log.overrideCalculatedPay;
     } else {
       final isSun = widget.date.weekday == DateTime.sunday;
       _status = isSun ? WorkStatus.restDay : WorkStatus.present;
@@ -60,12 +69,16 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
       _otMinutes = 0;
       _lateMinutes = 0;
       _noteController = TextEditingController();
+      _customPayEntries = [];
+      _overrideCalculatedPay = false;
     }
   }
 
   @override
   void dispose() {
     _noteController.dispose();
+    _payAmountCtrl.dispose();
+    _payLabelCtrl.dispose();
     super.dispose();
   }
 
@@ -93,17 +106,50 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
         );
   }
 
+  double _totalCustomEntriesWon() {
+    double sum = 0;
+    for (final e in _customPayEntries) {
+      sum += widget.config.toKrw(e.amount, e.currency);
+    }
+    final pendingAmt =
+        double.tryParse(_payAmountCtrl.text.trim().replaceAll(',', ''));
+    if (pendingAmt != null && pendingAmt > 0) {
+      sum += widget.config.toKrw(pendingAmt, _selectedPayCurrency);
+    }
+    return sum;
+  }
+
+  void _addCustomPayEntry() {
+    final raw = _payAmountCtrl.text.trim().replaceAll(',', '');
+    final amount = double.tryParse(raw);
+    if (amount == null || amount <= 0) return;
+    HapticFeedback.lightImpact();
+    setState(() {
+      _customPayEntries.add(MoneyEntry(
+        amount: amount,
+        currency: _selectedPayCurrency,
+        label: _payLabelCtrl.text.trim(),
+      ));
+      _payAmountCtrl.clear();
+      _payLabelCtrl.clear();
+    });
+  }
+
   double _calculateDailyEarned() {
-    if (_status == WorkStatus.absentUnpaid) return 0;
+    final customWon = _totalCustomEntriesWon();
+    if (_overrideCalculatedPay && customWon > 0) {
+      return customWon;
+    }
+    if (_status == WorkStatus.absentUnpaid) return customWon;
     if (_status == WorkStatus.restDay && _otHours == 0 && _otMinutes == 0) {
-      return 0;
+      return customWon;
     }
     final baseRate = widget.config.getEffectiveBaseRate(widget.date.year);
     final otRate = widget.config.getEffectiveOtRate(widget.date.year);
     final regTotalHours = _regHours + (_regMinutes / 60.0);
     final otTotalHours = _otHours + (_otMinutes / 60.0);
-    final lateDeduct =
-        (_lateMinutes / 60.0) * widget.config.lateDeductionPerHour;
+    final lateDeduct = (_lateMinutes / 60.0) *
+        widget.config.getEffectiveLateDeductionPerHour(widget.date.year);
 
     double baseEarned = 0;
     if (widget.config.type == SalaryType.hourly) {
@@ -114,7 +160,8 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
       baseEarned = (regTotalHours / 209.0) * baseRate;
     }
     final otEarned = otTotalHours * otRate;
-    return (baseEarned + otEarned - lateDeduct).clamp(0.0, double.infinity);
+    return (baseEarned + otEarned + customWon - lateDeduct)
+        .clamp(0.0, double.infinity);
   }
 
   void _applyQuickPreset({
@@ -221,6 +268,18 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
 
   void _save() {
     HapticFeedback.mediumImpact();
+    // Auto-capture any typed amount in the multi-currency daily pay input
+    final finalEntries = List<MoneyEntry>.from(_customPayEntries);
+    final pendingAmt =
+        double.tryParse(_payAmountCtrl.text.trim().replaceAll(',', ''));
+    if (pendingAmt != null && pendingAmt > 0) {
+      finalEntries.add(MoneyEntry(
+        amount: pendingAmt,
+        currency: _selectedPayCurrency,
+        label: _payLabelCtrl.text.trim(),
+      ));
+    }
+
     final regTotal = _regHours + (_regMinutes / 60.0);
     final otTotal = _otHours + (_otMinutes / 60.0);
     WorkStatus finalStatus = _status;
@@ -239,6 +298,8 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
       checkIn: _formatTime(_checkIn),
       checkOut: _formatTime(_checkOut),
       note: _noteController.text.trim(),
+      customPayEntries: finalEntries,
+      overrideCalculatedPay: _overrideCalculatedPay,
     );
     Navigator.pop(context);
     widget.onSave(log);
@@ -249,12 +310,18 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final earnedWon = _calculateDailyEarned();
     final earnedKhr = earnedWon * widget.config.krwToKhrRate;
+    final earnedUsd = earnedWon * widget.config.krwToUsdRate;
+    final earnedThb = earnedWon * widget.config.krwToThbRate;
+    final mq = MediaQuery.of(context);
+    final bottomSystemInset = math.max(mq.padding.bottom, mq.viewPadding.bottom);
+    final bottomKeyboard = mq.viewInsets.bottom;
+    final bottomBarPadding = math.max(bottomSystemInset, bottomKeyboard) + 14.0;
     final dateStr =
         '${widget.date.year}-${widget.date.month.toString().padLeft(2, '0')}-${widget.date.day.toString().padLeft(2, '0')}';
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.92,
+        maxHeight: mq.size.height * 0.90,
       ),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : Colors.white,
@@ -337,12 +404,7 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
 
           Flexible(
             child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                18,
-                8,
-                18,
-                MediaQuery.of(context).viewInsets.bottom + 20,
-              ),
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -390,7 +452,10 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Row(
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   Text(
                                     '${_formatNumber(earnedWon)} ₩',
@@ -400,10 +465,9 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
                                       fontWeight: FontWeight.w900,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 2),
+                                        horizontal: 7, vertical: 2),
                                     decoration: BoxDecoration(
                                       color: Colors.black26,
                                       borderRadius: BorderRadius.circular(8),
@@ -412,11 +476,44 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
                                       '≈ ${_formatNumber(earnedKhr)} ៛',
                                       style: const TextStyle(
                                         color: Color(0xFFFDE68A),
-                                        fontSize: 12,
+                                        fontSize: 11.5,
                                         fontWeight: FontWeight.w700,
                                       ),
                                     ),
                                   ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black26,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '≈ \$${earnedUsd.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                        color: Color(0xFF6EE7B7),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  if (earnedThb > 0)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black26,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '≈ ${_formatNumber(earnedThb)} ฿',
+                                        style: const TextStyle(
+                                          color: Color(0xFF93C5FD),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
                             ],
@@ -720,6 +817,10 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
                     const SizedBox(height: 12),
                   ],
 
+                  // 5.5 Multi-Currency Daily Pay / Bonus Card
+                  _buildMultiCurrencyDailyPayCard(isDark),
+                  const SizedBox(height: 12),
+
                   // 6. Note Input
                   TextField(
                     controller: _noteController,
@@ -739,67 +840,277 @@ class _WorkLogSheetState extends State<WorkLogSheet> {
                           horizontal: 14, vertical: 12),
                     ),
                   ),
-                  const SizedBox(height: 18),
-
-                  // 7. Save & Delete Buttons Row
-                  Row(
-                    children: [
-                      if (widget.existingLog != null &&
-                          widget.onDelete != null) ...[
-                        Expanded(
-                          flex: 2,
-                          child: OutlinedButton.icon(
-                            onPressed: _confirmDelete,
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFFDC2626),
-                              side: const BorderSide(
-                                  color: Color(0xFFDC2626), width: 1.4),
-                              padding: const EdgeInsets.symmetric(vertical: 15),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                            icon: const Icon(Icons.delete_forever_rounded,
-                                size: 20),
-                            label: Text(
-                              _tr('btn_delete'),
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        flex: 3,
-                        child: FilledButton.icon(
-                          onPressed: _save,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF2563EB),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 15),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          icon: const Icon(Icons.check_circle_rounded),
-                          label: Text(
-                            _tr('btn_save'),
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  const SizedBox(height: 8),
                 ],
               ),
             ),
           ),
+
+          // 7. Pinned Bottom Save & Delete Bar (Safe above Android Nav Bar & iOS Home Indicator)
+          Container(
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF0F172A) : Colors.white,
+              border: Border(
+                top: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : const Color(0xFFE2E8F0),
+                ),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, -4),
+                ),
+              ],
+            ),
+            padding: EdgeInsets.fromLTRB(18, 12, 18, bottomBarPadding),
+            child: Row(
+              children: [
+                if (widget.existingLog != null && widget.onDelete != null) ...[
+                  Expanded(
+                    flex: 2,
+                    child: OutlinedButton.icon(
+                      onPressed: _confirmDelete,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFDC2626),
+                        side: const BorderSide(
+                            color: Color(0xFFDC2626), width: 1.4),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      icon: const Icon(Icons.delete_forever_rounded, size: 20),
+                      label: Text(
+                        _tr('btn_delete'),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  flex: 3,
+                  child: FilledButton.icon(
+                    onPressed: _save,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF2563EB),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    icon: const Icon(Icons.check_circle_rounded),
+                    label: Text(
+                      _tr('btn_save'),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMultiCurrencyDailyPayCard(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF059669).withValues(alpha: 0.3),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.currency_exchange_rounded,
+                  size: 18, color: Color(0xFF059669)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _tr('daily_multi_currency_pay_title'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Currency selector pills
+          Row(
+            children: AppCurrency.supported.map((code) {
+              final active = _selectedPayCurrency == code;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: InkWell(
+                    onTap: () => setState(() => _selectedPayCurrency = code),
+                    borderRadius: BorderRadius.circular(10),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? const Color(0xFF059669)
+                            : (isDark
+                                ? const Color(0xFF0F172A)
+                                : Colors.white),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: active
+                              ? const Color(0xFF059669)
+                              : (isDark
+                                  ? Colors.white12
+                                  : const Color(0xFFCBD5E1)),
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '${AppCurrency.flag(code)} ${AppCurrency.symbol(code)}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: active
+                              ? Colors.white
+                              : (isDark
+                                  ? Colors.white70
+                                  : const Color(0xFF334155)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _payAmountCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText:
+                        '${_tr('amount_hint')} (${AppCurrency.symbol(_selectedPayCurrency)})',
+                    filled: true,
+                    fillColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _payLabelCtrl,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: _tr('pay_label_hint'),
+                    filled: true,
+                    fillColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              FilledButton(
+                onPressed: _addCustomPayEntry,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF059669),
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(42, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                ),
+                child: const Icon(Icons.add_rounded, size: 20),
+              ),
+            ],
+          ),
+          if (_customPayEntries.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: _customPayEntries.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final item = entry.value;
+                return Chip(
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor:
+                      const Color(0xFF059669).withValues(alpha: 0.14),
+                  side: BorderSide(
+                    color: const Color(0xFF059669).withValues(alpha: 0.35),
+                  ),
+                  label: Text(
+                    '${AppCurrency.flag(item.currency)} ${item.formatted}${item.label.isNotEmpty ? ' • ${item.label}' : ''}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: isDark
+                          ? const Color(0xFF6EE7B7)
+                          : const Color(0xFF047857),
+                    ),
+                  ),
+                  deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                  onDeleted: () {
+                    setState(() => _customPayEntries.removeAt(idx));
+                  },
+                );
+              }).toList(),
+            ),
+          ],
+          if (_customPayEntries.isNotEmpty ||
+              _payAmountCtrl.text.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                _tr('override_daily_pay_label'),
+                style:
+                    const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+              value: _overrideCalculatedPay,
+              activeThumbColor: const Color(0xFF059669),
+              onChanged: (v) => setState(() => _overrideCalculatedPay = v),
+            ),
+          ],
         ],
       ),
     );

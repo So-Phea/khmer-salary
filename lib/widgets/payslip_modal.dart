@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/payroll_model.dart';
@@ -521,6 +522,16 @@ $cycleInfo👤 បុគ្គលិក / 성명: ${widget.employeeName}${widget
                               amount: '+ ${c.formattedOtWon}',
                               amountColor: const Color(0xFFD97706),
                             ),
+                            if ((c.dailyBonusWon + c.monthlyExtrasWon) > 0) ...[
+                              const Divider(height: 16),
+                              _buildRow(
+                                isDark: isDark,
+                                title: 'ប្រាក់បន្ថែម / រង្វាន់ (추가수당·보너스)',
+                                subtitle: 'KRW / USD / KHR / THB',
+                                amount: '+ ${c.formattedExtrasWon}',
+                                amountColor: const Color(0xFF059669),
+                              ),
+                            ],
                             if (c.deductionsWon > 0 ||
                                 c.absentDays > 0 ||
                                 c.totalLateMinutes > 0) ...[
@@ -767,11 +778,18 @@ $cycleInfo👤 បុគ្គលិក / 성명: ${widget.employeeName}${widget
 
           // Action Buttons (hidden when Clean Screenshot Mode is enabled)
           if (!_cleanScreenshotMode)
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: Row(
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                6,
+                16,
+                math.max(
+                      MediaQuery.of(context).padding.bottom,
+                      MediaQuery.of(context).viewPadding.bottom,
+                    ) +
+                    14,
+              ),
+              child: Row(
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
@@ -820,7 +838,6 @@ $cycleInfo👤 បុគ្គលិក / 성명: ${widget.employeeName}${widget
                   ],
                 ),
               ),
-            ),
         ],
       ),
     );

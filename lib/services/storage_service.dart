@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/finance_model.dart';
 import '../models/payroll_model.dart';
 import '../models/task_model.dart';
 import '../models/user_model.dart';
@@ -16,6 +17,7 @@ class StorageService {
   static const String _kThemeModeKey = 'tica_theme_mode';
   static const String _kLanguageKey = 'tica_language';
   static const String _kWeekStartKey = 'tica_week_start_day';
+  static const String _kFinanceTxKey = 'tica_finance_transactions';
 
   static Future<AppUser> loadUser() async {
     final prefs = await SharedPreferences.getInstance();
@@ -93,7 +95,7 @@ class StorageService {
       } catch (_) {}
     }
     return const [
-      Employee(id: 'emp_default', name: 'ខ្ញុំ (Me)', role: 'EPS Korea'),
+      Employee(id: 'emp_default', name: 'ខ្ញុំ (Me)', role: ''),
     ];
   }
 
@@ -115,11 +117,10 @@ class StorageService {
     await prefs.setString(_kActiveEmpIdKey, id);
   }
 
+  /// Loads work logs cleanly with NO pre-seeded sample/demo data on fresh installs.
   static Future<Map<String, WorkLog>> loadEmployeeWorkLogs(String empId) async {
     final prefs = await SharedPreferences.getInstance();
-    final key = empId == 'emp_default'
-        ? (_kWorkLogsPrefix + empId)
-        : (_kWorkLogsPrefix + empId);
+    final key = _kWorkLogsPrefix + empId;
     String? raw = prefs.getString(key);
     if (raw == null && empId == 'emp_default') {
       raw = prefs.getString(_kWorkLogsKey);
@@ -148,11 +149,6 @@ class StorageService {
         }
       } catch (_) {}
     }
-    if (empId == 'emp_default') {
-      final defaults = _generateDefaultWorkLogs();
-      await saveEmployeeWorkLogs(empId, defaults);
-      return defaults;
-    }
     return {};
   }
 
@@ -166,6 +162,7 @@ class StorageService {
     }
   }
 
+  /// Loads tasks cleanly with NO pre-seeded sample/demo tasks on fresh installs.
   static Future<List<Task>> loadTasks() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kTasksKey);
@@ -177,9 +174,7 @@ class StorageService {
             .toList();
       } catch (_) {}
     }
-    final defaults = _generateDefaultTasks();
-    await saveTasks(defaults);
-    return defaults;
+    return [];
   }
 
   static Future<void> saveTasks(List<Task> tasks) async {
@@ -190,85 +185,44 @@ class StorageService {
     );
   }
 
+  /// Loads monthly income & expense transactions cleanly (no demo records).
+  static Future<List<FinanceTransaction>> loadTransactions() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kFinanceTxKey);
+    if (raw != null) {
+      try {
+        final list = jsonDecode(raw) as List<dynamic>;
+        return list
+            .map((e) => FinanceTransaction.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  static Future<void> saveTransactions(
+      List<FinanceTransaction> transactions) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _kFinanceTxKey,
+      jsonEncode(transactions.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  /// Clears all saved work logs, tasks, and income/expense records cleanly.
+  static Future<void> clearAllUserData() async {
+    final prefs = await SharedPreferences.getInstance();
+    final keysToRemove = prefs.getKeys().where((k) =>
+        k == _kTasksKey ||
+        k == _kWorkLogsKey ||
+        k == _kFinanceTxKey ||
+        k.startsWith(_kWorkLogsPrefix));
+    for (final k in keysToRemove.toList()) {
+      await prefs.remove(k);
+    }
+  }
+
   static String _formatDateKey(DateTime d) {
     return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-  }
-
-  static Map<String, WorkLog> _generateDefaultWorkLogs() {
-    final now = DateTime.now();
-    final logs = <String, WorkLog>{};
-    for (int day = 1; day <= now.day; day++) {
-      final date = DateTime(now.year, now.month, day);
-      final key = _formatDateKey(date);
-      if (date.weekday == DateTime.sunday) {
-        logs[key] = WorkLog(
-          date: date,
-          status: WorkStatus.restDay,
-          regularHours: 0,
-          otHours: 0,
-          checkIn: null,
-          checkOut: null,
-          note: 'សម្រាកចុងសប្តាហ៍',
-        );
-      } else if (date.weekday == DateTime.saturday) {
-        logs[key] = WorkLog(
-          date: date,
-          status: WorkStatus.overtime,
-          regularHours: 8.0,
-          otHours: 2.5,
-          checkIn: '08:00',
-          checkOut: '19:30',
-          note: 'ថែមម៉ោងថ្ងៃសៅរ៍',
-        );
-      } else {
-        final hasOt = (day % 2 == 1);
-        logs[key] = WorkLog(
-          date: date,
-          status: hasOt ? WorkStatus.overtime : WorkStatus.present,
-          regularHours: 8.0,
-          otHours: hasOt ? 2.5 : 0.0,
-          checkIn: '08:00',
-          checkOut: hasOt ? '19:30' : '17:00',
-          note: hasOt ? 'ថែមម៉ោង OT 2.5h' : 'ពេញម៉ោង 8h',
-        );
-      }
-    }
-    return logs;
-  }
-
-  static List<Task> _generateDefaultTasks() {
-    final now = DateTime.now();
-    return [
-      Task(
-        id: 'task_1',
-        title: 'ពិនិត្យម៉ោងធ្វើការ និងវិក្កយបត្រប្រាក់ខែប្រចាំខែ',
-        description: 'ផ្ទៀងផ្ទាត់ម៉ោងធម្មតា និងម៉ោងថែម (OT 1.5x) តាមស្តង់ដារក្រសួងការងារកូរ៉េ',
-        dueDate: now,
-        dueTime: '18:00',
-        priority: TaskPriority.high,
-        category: TaskCategory.work,
-        isCompleted: false,
-      ),
-      Task(
-        id: 'task_2',
-        title: 'ផ្ញើប្រាក់ខែទៅគ្រួសារនៅកម្ពុជា (Remittance)',
-        description: 'ពិនិត្យហាងឆេង វ៉ុន (KRW) ទៅ រៀល (KHR) និង ដុល្លារ (USD)',
-        dueDate: now.add(const Duration(days: 1)),
-        dueTime: '12:30',
-        priority: TaskPriority.urgent,
-        category: TaskCategory.family,
-        isCompleted: false,
-      ),
-      Task(
-        id: 'task_3',
-        title: 'ហាត់ប្រាណពេលល្ងាច ៤៥ នាទី (Evening Workout)',
-        description: 'រត់ហាត់ប្រាណ ឬ Cardio ដើម្បីសុខភាពល្អ',
-        dueDate: now,
-        dueTime: '20:00',
-        priority: TaskPriority.medium,
-        category: TaskCategory.health,
-        isCompleted: true,
-      ),
-    ];
   }
 }

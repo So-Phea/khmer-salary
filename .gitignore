@@ -52,3 +52,4 @@ app.*.map.json
 *.aab
 *.ipa
 *.zip
+push_to_cloud_build.bat

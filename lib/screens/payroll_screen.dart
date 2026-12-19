@@ -32,7 +32,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
   DateTime _currentMonth = DateTime(DateTime.now().year, DateTime.now().month);
   DateTime _selectedDate = DateTime.now();
   List<Employee> _employees = const [
-    Employee(id: 'emp_default', name: 'ខ្ញុំ (Me)', role: 'EPS Korea'),
+    Employee(id: 'emp_default', name: 'ខ្ញុំ (Me)', role: ''),
   ];
   String _activeEmpId = 'emp_default';
   Map<String, WorkLog> _workLogs = {};
@@ -245,6 +245,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => WorkLogSheet(
         date: date,
@@ -262,6 +263,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => PayslipModal(
         calculation: calc,
@@ -280,6 +282,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
     final newConfig = widget.salaryConfig.copyWith(
       krwToKhrRate: res.krwToKhr,
       krwToUsdRate: res.krwToUsd,
+      krwToThbRate: res.krwToThb,
     );
     widget.onUpdateConfig(newConfig);
     if (mounted) {
@@ -852,6 +855,8 @@ class _PayrollScreenState extends State<PayrollScreen> {
       primaryDisplay = calc.formattedNetKhr;
     } else if (_selectedCurrency == 'USD') {
       primaryDisplay = calc.formattedNetUsd;
+    } else if (_selectedCurrency == 'THB') {
+      primaryDisplay = calc.formattedNetThb;
     }
 
     return Padding(
@@ -902,9 +907,10 @@ class _PayrollScreenState extends State<PayrollScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _buildCurrencyTab('KRW', _tr('currency_tab_krw')),
-                      _buildCurrencyTab('KHR', _tr('currency_tab_khr')),
-                      _buildCurrencyTab('USD', _tr('currency_tab_usd')),
+                      _buildCurrencyTab('KRW', '₩'),
+                      _buildCurrencyTab('KHR', '៛'),
+                      _buildCurrencyTab('USD', '\$'),
+                      _buildCurrencyTab('THB', '฿'),
                     ],
                   ),
                 ),
@@ -946,6 +952,15 @@ class _PayrollScreenState extends State<PayrollScreen> {
                 if (_selectedCurrency != 'USD')
                   _buildConversionBadge(
                       '🇺🇸 USD:', calc.formattedNetUsd, const Color(0xFF6EE7B7)),
+                if (_selectedCurrency != 'THB')
+                  _buildConversionBadge(
+                      '🇹🇭 THB:', calc.formattedNetThb, const Color(0xFFC4B5FD)),
+                if ((calc.dailyBonusWon + calc.monthlyExtrasWon) > 0)
+                  _buildConversionBadge(
+                    '✨ ${_tr('extra_pay_badge')}:',
+                    '+${calc.formattedExtrasWon}',
+                    const Color(0xFFFDE68A),
+                  ),
               ],
             ),
 
@@ -2547,6 +2562,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: isDark ? const Color(0xFF0B1120) : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -2700,16 +2716,38 @@ class _PayrollScreenState extends State<PayrollScreen> {
     bool autoMoel = widget.salaryConfig.autoMinistryWage;
     int selectedYear = widget.salaryConfig.statutoryYear;
     SalaryType selectedType = widget.salaryConfig.type;
+    String selectedCurrency = widget.salaryConfig.salaryCurrency;
     final baseCtrl = TextEditingController(
-        text: widget.salaryConfig.baseRate.round().toString());
+      text: widget.salaryConfig.salaryCurrency == 'USD'
+          ? widget.salaryConfig.baseRate.toStringAsFixed(2)
+          : widget.salaryConfig.baseRate.round().toString(),
+    );
     final otCtrl = TextEditingController(
-        text: widget.salaryConfig.otHourlyRate.round().toString());
+      text: widget.salaryConfig.salaryCurrency == 'USD'
+          ? widget.salaryConfig.otHourlyRate.toStringAsFixed(2)
+          : widget.salaryConfig.otHourlyRate.round().toString(),
+    );
+    final extraEntries =
+        List<MoneyEntry>.from(widget.salaryConfig.extraSalaryEntries);
+    String extraCurrency = selectedCurrency;
+    final extraAmountCtrl = TextEditingController();
+    final extraLabelCtrl = TextEditingController();
+
+    String baseLabelForType(SalaryType t, String sym) {
+      if (t == SalaryType.daily) return '${_tr('daily_rate_label')} ($sym/day)';
+      if (t == SalaryType.monthly) {
+        return '${_tr('monthly_salary_label')} ($sym/mo)';
+      }
+      return '${_tr('base_hourly_rate')} ($sym/hr)';
+    }
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final info = KoreaMinimumWageService.getWageInfo(selectedYear);
+          final sym = AppCurrency.symbol(selectedCurrency);
+
           return AlertDialog(
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
@@ -2722,30 +2760,78 @@ class _PayrollScreenState extends State<PayrollScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      _tr('auto_ministry_rate_title'),
-                      style: const TextStyle(
-                          fontSize: 13.5, fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Text(
-                      _tr('auto_ministry_rate_desc'),
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                    value: autoMoel,
-                    onChanged: (val) {
-                      setDialogState(() {
-                        autoMoel = val;
-                        if (val) {
-                          baseCtrl.text = info.hourlyWon.round().toString();
-                          otCtrl.text = info.otHourlyWon.round().toString();
-                        }
-                      });
-                    },
+                  // 1. Salary Type Selector (Hourly / Daily / Monthly)
+                  Text(
+                    _tr('salary_type_label'),
+                    style: const TextStyle(
+                        fontSize: 12.5, fontWeight: FontWeight.w800),
                   ),
-                  if (autoMoel) ...[
-                    const SizedBox(height: 8),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      for (final entry in [
+                        (SalaryType.hourly, _tr('salary_type_hourly')),
+                        (SalaryType.daily, _tr('salary_type_daily')),
+                        (SalaryType.monthly, _tr('salary_type_monthly')),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: ChoiceChip(
+                              selected: selectedType == entry.$1,
+                              label: SizedBox(
+                                width: double.infinity,
+                                child: Text(
+                                  entry.$2,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                              onSelected: (_) {
+                                setDialogState(() {
+                                  selectedType = entry.$1;
+                                  if (selectedType != SalaryType.hourly) {
+                                    autoMoel = false;
+                                  }
+                                });
+                              },
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  // 2. Auto Korea Ministry Wage Toggle (only for Hourly)
+                  if (selectedType == SalaryType.hourly)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        _tr('auto_ministry_rate_title'),
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        _tr('auto_ministry_rate_desc'),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      value: autoMoel,
+                      onChanged: (val) {
+                        setDialogState(() {
+                          autoMoel = val;
+                          if (val) {
+                            selectedCurrency = 'KRW';
+                            baseCtrl.text = info.hourlyWon.round().toString();
+                            otCtrl.text = info.otHourlyWon.round().toString();
+                          }
+                        });
+                      },
+                    ),
+
+                  if (autoMoel && selectedType == SalaryType.hourly) ...[
+                    const SizedBox(height: 6),
                     DropdownButtonFormField<int>(
                       initialValue: selectedYear,
                       decoration: InputDecoration(
@@ -2796,12 +2882,59 @@ class _PayrollScreenState extends State<PayrollScreen> {
                       ),
                     ),
                   ] else ...[
+                    // 3. Currency Picker for Salary / Daily / Hourly Rate
+                    const SizedBox(height: 6),
+                    Text(
+                      _tr('salary_currency_label'),
+                      style: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: AppCurrency.supported.map((code) {
+                        final active = selectedCurrency == code;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: InkWell(
+                              onTap: () {
+                                setDialogState(() => selectedCurrency = code);
+                              },
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? const Color(0xFF2563EB)
+                                      : const Color(0xFF2563EB)
+                                          .withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  '${AppCurrency.flag(code)} ${AppCurrency.symbol(code)}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: active
+                                        ? Colors.white
+                                        : const Color(0xFF2563EB),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
                     const SizedBox(height: 10),
                     TextField(
                       controller: baseCtrl,
-                      keyboardType: TextInputType.number,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
-                        labelText: '${_tr('base_hourly_rate')} (₩/hr)',
+                        labelText: baseLabelForType(selectedType, sym),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -2810,16 +2943,142 @@ class _PayrollScreenState extends State<PayrollScreen> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: otCtrl,
-                      keyboardType: TextInputType.number,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
-                        labelText: '${_tr('ot_hourly_rate')} (₩/hr)',
+                        labelText: '${_tr('ot_hourly_rate')} ($sym/hr)',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                     ),
                   ],
-                  const Divider(height: 24),
+
+                  // 4. Multi-Currency Extra Monthly Allowances / Bonuses
+                  const Divider(height: 22),
+                  Text(
+                    _tr('extra_salary_multi_currency_title'),
+                    style: const TextStyle(
+                        fontSize: 12.5, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: AppCurrency.supported.map((code) {
+                      final active = extraCurrency == code;
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: InkWell(
+                            onTap: () =>
+                                setDialogState(() => extraCurrency = code),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 5),
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? const Color(0xFF059669)
+                                    : const Color(0xFF059669)
+                                        .withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '${AppCurrency.flag(code)} ${AppCurrency.symbol(code)}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: active
+                                      ? Colors.white
+                                      : const Color(0xFF059669),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: extraAmountCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText:
+                                '${_tr('amount_hint')} (${AppCurrency.symbol(extraCurrency)})',
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10)),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 9),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: extraLabelCtrl,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: _tr('pay_label_hint'),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10)),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 9),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                        ),
+                        onPressed: () {
+                          final amt = double.tryParse(
+                              extraAmountCtrl.text.trim().replaceAll(',', ''));
+                          if (amt != null && amt > 0) {
+                            setDialogState(() {
+                              extraEntries.add(MoneyEntry(
+                                amount: amt,
+                                currency: extraCurrency,
+                                label: extraLabelCtrl.text.trim(),
+                              ));
+                              extraAmountCtrl.clear();
+                              extraLabelCtrl.clear();
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                  if (extraEntries.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: extraEntries.asMap().entries.map((e) {
+                        return Chip(
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          label: Text(
+                            '${AppCurrency.flag(e.value.currency)} ${e.value.formatted}${e.value.label.isNotEmpty ? ' • ${e.value.label}' : ''}',
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w700),
+                          ),
+                          onDeleted: () => setDialogState(
+                              () => extraEntries.removeAt(e.key)),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+
+                  const Divider(height: 22),
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
@@ -2841,15 +3100,34 @@ class _PayrollScreenState extends State<PayrollScreen> {
               ),
               FilledButton(
                 onPressed: () {
-                  final base = double.tryParse(baseCtrl.text) ?? 10320;
-                  final ot = double.tryParse(otCtrl.text) ?? (base * 1.5);
+                  final base = double.tryParse(
+                          baseCtrl.text.trim().replaceAll(',', '')) ??
+                      10320;
+                  final ot = double.tryParse(
+                          otCtrl.text.trim().replaceAll(',', '')) ??
+                      (selectedType == SalaryType.hourly ? base * 1.5 : 0);
+                  final pendingExtra = double.tryParse(
+                      extraAmountCtrl.text.trim().replaceAll(',', ''));
+                  if (pendingExtra != null && pendingExtra > 0) {
+                    extraEntries.add(MoneyEntry(
+                      amount: pendingExtra,
+                      currency: extraCurrency,
+                      label: extraLabelCtrl.text.trim(),
+                    ));
+                  }
                   widget.onUpdateConfig(
                     widget.salaryConfig.copyWith(
                       type: selectedType,
-                      autoMinistryWage: autoMoel,
+                      salaryCurrency:
+                          (autoMoel && selectedType == SalaryType.hourly)
+                              ? 'KRW'
+                              : selectedCurrency,
+                      autoMinistryWage:
+                          autoMoel && selectedType == SalaryType.hourly,
                       statutoryYear: selectedYear,
                       baseRate: base,
                       otHourlyRate: ot,
+                      extraSalaryEntries: extraEntries,
                     ),
                   );
                   Navigator.pop(ctx);
@@ -2868,12 +3146,17 @@ class _PayrollScreenState extends State<PayrollScreen> {
         widget.salaryConfig.krwToKhrRate);
     final curUsdWon = ExchangeRateService.oneUsdToWon(
         widget.salaryConfig.krwToUsdRate);
+    final curThb10k = ExchangeRateService.tenThousandWonToThb(
+        widget.salaryConfig.krwToThbRate);
 
     final khrCtrl = TextEditingController(
       text: curKhr10k.round().toString(),
     );
     final usdCtrl = TextEditingController(
       text: curUsdWon.round().toString(),
+    );
+    final thbCtrl = TextEditingController(
+      text: curThb10k.round().toString(),
     );
     bool isFetchingInDialog = false;
 
@@ -2882,15 +3165,18 @@ class _PayrollScreenState extends State<PayrollScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
             title: Row(
               children: [
-                const Icon(Icons.currency_exchange_rounded, color: Color(0xFF059669)),
+                const Icon(Icons.currency_exchange_rounded,
+                    color: Color(0xFF059669)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     _tr('exchange_rate_setting'),
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w800),
                   ),
                 ),
               ],
@@ -2954,6 +3240,19 @@ class _PayrollScreenState extends State<PayrollScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  TextField(
+                    controller: thbCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: _tr('exchange_thb_input_label'),
+                      prefixIcon: const Icon(Icons.currency_exchange_rounded,
+                          color: Color(0xFF7C3AED)),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
@@ -2975,9 +3274,11 @@ class _PayrollScreenState extends State<PayrollScreen> {
                                 final tenK = (res.krwToKhr * 10000).round();
                                 final oneUsd = res.krwToUsd > 0
                                     ? (1.0 / res.krwToUsd).round()
-                                    : 1325;
+                                    : 1350;
+                                final tenKThb = (res.krwToThb * 10000).round();
                                 khrCtrl.text = tenK.toString();
                                 usdCtrl.text = oneUsd.toString();
+                                thbCtrl.text = tenKThb.toString();
                               });
                               setState(() {
                                 _lastRateUpdated = res.lastUpdated;
@@ -3024,12 +3325,15 @@ class _PayrollScreenState extends State<PayrollScreen> {
                       double.tryParse(khrCtrl.text.trim()) ?? curKhr10k;
                   final usdVal =
                       double.tryParse(usdCtrl.text.trim()) ?? curUsdWon;
-                  final rates =
-                      await ExchangeRateService.saveManualRates(khrVal, usdVal);
+                  final thbVal =
+                      double.tryParse(thbCtrl.text.trim()) ?? curThb10k;
+                  final rates = await ExchangeRateService.saveManualRates(
+                      khrVal, usdVal, thbVal);
                   widget.onUpdateConfig(
                     widget.salaryConfig.copyWith(
                       krwToKhrRate: rates.krwToKhr,
                       krwToUsdRate: rates.krwToUsd,
+                      krwToThbRate: rates.krwToThb,
                     ),
                   );
                   if (ctx.mounted) Navigator.pop(ctx);
@@ -3450,6 +3754,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                   final newCfg = widget.salaryConfig.copyWith(
                     payDay: currentPayDay,
                     cycleStartDay: isAutoStart ? null : currentStartDay,
+                    clearCycleStartDay: isAutoStart,
                     usePayCycle: useCycle,
                   );
                   widget.onUpdateConfig(newCfg);

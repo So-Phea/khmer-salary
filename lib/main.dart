@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'models/finance_model.dart';
 import 'models/payroll_model.dart';
 import 'models/task_model.dart';
 import 'models/user_model.dart';
 import 'screens/analytics_screen.dart';
-import 'screens/calendar_screen.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/finance_screen.dart';
 import 'screens/payroll_screen.dart';
 import 'screens/profile_screen.dart';
 import 'services/exchange_rate_service.dart';
@@ -32,9 +33,11 @@ class TicaApp extends StatefulWidget {
 class _TicaAppState extends State<TicaApp> {
   AppUser _user = const AppUser();
   List<Task> _tasks = [];
+  List<FinanceTransaction> _transactions = [];
   SalaryConfig _salaryConfig = const SalaryConfig();
   AppLanguage _language = AppLanguage.khmer;
   bool _isDarkMode = false;
+  int _resetRevision = 0;
 
   @override
   void initState() {
@@ -45,6 +48,7 @@ class _TicaAppState extends State<TicaApp> {
   Future<void> _loadInitialData() async {
     final user = await StorageService.loadUser();
     final tasks = await StorageService.loadTasks();
+    final transactions = await StorageService.loadTransactions();
     var config = await StorageService.loadSalaryConfig();
     final lang = await StorageService.loadLanguage();
     final isDark = await StorageService.loadDarkMode();
@@ -53,12 +57,14 @@ class _TicaAppState extends State<TicaApp> {
     config = config.copyWith(
       krwToKhrRate: cachedRates.krwToKhr,
       krwToUsdRate: cachedRates.krwToUsd,
+      krwToThbRate: cachedRates.krwToThb,
     );
 
     if (mounted) {
       setState(() {
         _user = user;
         _tasks = tasks;
+        _transactions = transactions;
         _salaryConfig = config;
         _language = lang;
         _isDarkMode = isDark;
@@ -72,6 +78,7 @@ class _TicaAppState extends State<TicaApp> {
           _salaryConfig = _salaryConfig.copyWith(
             krwToKhrRate: live.krwToKhr,
             krwToUsdRate: live.krwToUsd,
+            krwToThbRate: live.krwToThb,
           );
         });
         StorageService.saveSalaryConfig(_salaryConfig);
@@ -125,6 +132,35 @@ class _TicaAppState extends State<TicaApp> {
     await StorageService.saveTasks(updated);
   }
 
+  Future<void> _saveTransaction(FinanceTransaction tx) async {
+    final idx = _transactions.indexWhere((t) => t.id == tx.id);
+    final updated = List<FinanceTransaction>.from(_transactions);
+    if (idx >= 0) {
+      updated[idx] = tx;
+    } else {
+      updated.insert(0, tx);
+    }
+    setState(() => _transactions = updated);
+    await StorageService.saveTransactions(updated);
+  }
+
+  Future<void> _deleteTransaction(String id) async {
+    final updated = _transactions.where((t) => t.id != id).toList();
+    setState(() => _transactions = updated);
+    await StorageService.saveTransactions(updated);
+  }
+
+  Future<void> _resetAllData() async {
+    await StorageService.clearAllUserData();
+    if (mounted) {
+      setState(() {
+        _tasks = [];
+        _transactions = [];
+        _resetRevision++;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final lightTheme = ThemeData(
@@ -160,16 +196,21 @@ class _TicaAppState extends State<TicaApp> {
       home: MainNavigationShell(
         user: _user,
         tasks: _tasks,
+        transactions: _transactions,
         salaryConfig: _salaryConfig,
         language: _language,
         isDarkMode: _isDarkMode,
+        resetRevision: _resetRevision,
         onSaveTask: _saveTask,
         onToggleTask: _toggleTaskCompletion,
         onDeleteTask: _deleteTask,
+        onSaveTransaction: _saveTransaction,
+        onDeleteTransaction: _deleteTransaction,
         onUpdateUser: _updateUser,
         onUpdateConfig: _updateSalaryConfig,
         onUpdateLanguage: _updateLanguage,
         onToggleDarkMode: _toggleDarkMode,
+        onResetAllData: _resetAllData,
       ),
     );
   }
@@ -178,31 +219,41 @@ class _TicaAppState extends State<TicaApp> {
 class MainNavigationShell extends StatefulWidget {
   final AppUser user;
   final List<Task> tasks;
+  final List<FinanceTransaction> transactions;
   final SalaryConfig salaryConfig;
   final AppLanguage language;
   final bool isDarkMode;
+  final int resetRevision;
   final ValueChanged<Task> onSaveTask;
   final ValueChanged<String> onToggleTask;
   final ValueChanged<String> onDeleteTask;
+  final ValueChanged<FinanceTransaction> onSaveTransaction;
+  final ValueChanged<String> onDeleteTransaction;
   final ValueChanged<AppUser> onUpdateUser;
   final ValueChanged<SalaryConfig> onUpdateConfig;
   final ValueChanged<AppLanguage> onUpdateLanguage;
   final ValueChanged<bool> onToggleDarkMode;
+  final Future<void> Function() onResetAllData;
 
   const MainNavigationShell({
     super.key,
     required this.user,
     required this.tasks,
+    required this.transactions,
     required this.salaryConfig,
     required this.language,
     required this.isDarkMode,
+    required this.resetRevision,
     required this.onSaveTask,
     required this.onToggleTask,
     required this.onDeleteTask,
+    required this.onSaveTransaction,
+    required this.onDeleteTransaction,
     required this.onUpdateUser,
     required this.onUpdateConfig,
     required this.onUpdateLanguage,
     required this.onToggleDarkMode,
+    required this.onResetAllData,
   });
 
   @override
@@ -228,14 +279,15 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         onToggleTask: widget.onToggleTask,
         onDeleteTask: widget.onDeleteTask,
       ),
-      CalendarScreen(
-        tasks: widget.tasks,
+      FinanceScreen(
+        transactions: widget.transactions,
+        salaryConfig: widget.salaryConfig,
         language: widget.language,
-        onSaveTask: widget.onSaveTask,
-        onToggleTask: widget.onToggleTask,
-        onDeleteTask: widget.onDeleteTask,
+        onSaveTransaction: widget.onSaveTransaction,
+        onDeleteTransaction: widget.onDeleteTransaction,
       ),
       PayrollScreen(
+        key: ValueKey('payroll_${widget.resetRevision}'),
         salaryConfig: widget.salaryConfig,
         language: widget.language,
         onUpdateConfig: widget.onUpdateConfig,
@@ -254,6 +306,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         onUpdateConfig: widget.onUpdateConfig,
         onUpdateLanguage: widget.onUpdateLanguage,
         onToggleDarkMode: widget.onToggleDarkMode,
+        onResetAllData: widget.onResetAllData,
       ),
     ];
 
@@ -279,10 +332,10 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             label: _tr('tab_dashboard'),
           ),
           NavigationDestination(
-            icon: const Icon(Icons.event_note_outlined),
-            selectedIcon:
-                const Icon(Icons.event_note_rounded, color: Color(0xFF2563EB)),
-            label: _tr('tab_calendar'),
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: const Icon(Icons.account_balance_wallet_rounded,
+                color: Color(0xFF059669)),
+            label: _tr('tab_finance'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.payments_outlined),
